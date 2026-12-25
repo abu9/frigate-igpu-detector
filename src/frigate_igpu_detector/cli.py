@@ -340,12 +340,6 @@ def _preflight() -> int:
             _fail("model directory cannot be created", str(model_dir))
             failures += 1
 
-    if not ncnn_ok or not openvino_ok:
-        print(
-            "hint: if ncnn/OpenVINO are installed system-wide, confirm "
-            "'include-system-site-packages = true' in the venv's pyvenv.cfg"
-        )
-
     print(f"config: {config_source}")
     if failures:
         print(f"preflight failed: {failures} required check(s) failed")
