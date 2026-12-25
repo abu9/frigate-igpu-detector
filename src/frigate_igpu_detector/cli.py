@@ -261,11 +261,12 @@ def _doctor() -> int:
 
 
 def _preflight() -> int:
-    """Validate dependencies and configuration without starting the server.
+    """Validate the configured backend and configuration without starting the server.
 
-    This is intentionally lightweight: it imports the optional backends but does
-    not create a Vulkan instance. It is used as ``ExecStartPre`` so a missing
-    backend fails the unit before the ZMQ port is bound.
+    Only dependencies for the selected backend are probed. In particular, the
+    ncnn-vulkan path must not initialise OpenVINO: its CPU plugin can crash in
+    native code on some LXC CPU topologies even though OpenVINO is not needed.
+    Vulkan device initialisation remains the server's responsibility.
     """
     from . import server
 
@@ -284,41 +285,38 @@ def _preflight() -> int:
     else:
         _ok("backend", backend)
 
-    ncnn_ok = False
-    try:
-        import ncnn  # noqa: F401
+    if backend == "ncnn-vulkan":
+        try:
+            import ncnn  # noqa: F401
 
-        ncnn_ok = True
-        _ok("ncnn")
-    except Exception as exc:
-        _fail("ncnn", f"{type(exc).__name__}: {exc}")
-
-    openvino_ok = False
-    try:
-        import openvino as ov
-
-        core = ov.Core()
-        if "CPU" not in core.available_devices:
-            raise RuntimeError(f"CPU plugin unavailable: {core.available_devices}")
-        openvino_ok = True
-        _ok("openvino", "CPU plugin")
-    except Exception as exc:
-        _fail("openvino", f"{type(exc).__name__}: {exc}")
-
-    if backend == "openvino":
-        if not openvino_ok:
+            _ok("ncnn")
+        except Exception as exc:
+            _fail("ncnn", f"{type(exc).__name__}: {exc}")
             failures += 1
-    elif backend == "ncnn-vulkan":
-        if ncnn_ok:
-            pass
-        elif openvino_ok:
-            _warn("ncnn missing; the server will use the OpenVINO CPU fallback")
-            warnings += 1
+
+        pnnx_override = cfg.get("FRIGATE_ZMQ_PNNX")
+        if pnnx_override:
+            pnnx = pnnx_override if os.access(pnnx_override, os.X_OK) else None
         else:
+            pnnx = server.find_pnnx()
+        if pnnx:
+            _ok("pnnx", pnnx)
+        else:
+            _fail("pnnx not found", "download the release binary or set FRIGATE_ZMQ_PNNX")
             failures += 1
-    else:
-        # Unknown backend already counted above.
-        pass
+
+    elif backend == "openvino":
+        try:
+            import openvino as ov
+
+            core = ov.Core()
+            available = list(core.available_devices)
+            if "CPU" not in available:
+                raise RuntimeError(f"CPU plugin unavailable: {available}")
+            _ok("openvino", "CPU plugin")
+        except Exception as exc:
+            _fail("openvino", f"{type(exc).__name__}: {exc}")
+            failures += 1
 
     bind = _parse_bind(bind_value)
     if bind is None:
